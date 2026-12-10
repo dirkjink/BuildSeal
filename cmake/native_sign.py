@@ -63,12 +63,16 @@ def notarize(args, target):
         run("/usr/bin/xcrun", "stapler", "validate", target)
 
 
+def windows_password_file():
+    return os.environ.get("BUILDSEAL_WIN_PASSWORD_FILE", os.environ.get("BUILDINFO_WIN_PASSWORD_FILE"))
+
+
 def windows_tool(args):
     if args.sign_tool:
         return args.sign_tool
     found = shutil.which("signtool.exe")
     if not found:
-        raise ValueError("SignTool fehlt. Windows SDK einrichten oder BUILDINFO_SIGNTOOL angeben.")
+        raise ValueError("SignTool fehlt. Windows SDK einrichten oder BUILDSEAL_SIGNTOOL angeben.")
     return found
 
 
@@ -144,8 +148,9 @@ def sign(args):
         with tempfile.TemporaryDirectory(dir=args.binary.parent) as folder:
             output = Path(folder)/"signed.exe"
             cmd = ["osslsigncode", "sign", "-h", "sha256", "-certs", args.win_cert, "-key", args.win_key]
-            if os.environ.get("BUILDINFO_WIN_PASSWORD_FILE"):
-                cmd.extend(["-readpass", os.environ["BUILDINFO_WIN_PASSWORD_FILE"]])
+            password_file = windows_password_file()
+            if password_file:
+                cmd.extend(["-readpass", password_file])
             if args.timestamp_url:
                 cmd.extend(["-ts", args.timestamp_url])
             run(*cmd, "-in", args.binary, "-out", output)

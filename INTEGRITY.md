@@ -1,4 +1,4 @@
-# Fingerprints und Signaturen für Linux, macOS und Windows
+# BuildSeal – Fingerprints und Signaturen für Linux, macOS und Windows
 
 Du kannst Version, Fingerprint und Signatur einer ELF-, Mach-O- oder PE-Datei prüfen, ohne das Programm zu starten. Für SHA-256 brauchst du keinen Schlüssel. Für Ed25519 brauchst du einen öffentlichen Schlüssel, dessen Herkunft du unabhängig vom Binary überprüft hast.
 
@@ -10,14 +10,16 @@ Direkt zu [Linux mit OpenSSL](#mit-linux-bordmitteln-und-openssl-prüfen), [macO
 
 ## Gemeinsame Prüfung
 
-Die Datei lässt sich auf einem Prüfhost auch ohne den zugehörigen Build-Ordner lesen. Verwende für `BINARY` das Programm selbst. Bei einer macOS-App ist das die Datei unter `Contents/MacOS/`. Die CMake-Skripte erkennen das Format anhand der Datei. Für ELF verwendet das Leseskript GNU `readelf`. PE und Mach-O liest der mitgelieferte Python-Helfer.
+Die Beispiele verwenden `BuildSeal.cmake` und `target_build_seal()`. Beim Konfigurieren des Beispielprojekts aktiviert `-DBUILDSEAL_NATIVE_SIGNATURE=ON` den passenden Signierer. Im eigenständigen Prüfskript wählst du mit `-DBUILDSEAL_NATIVE_SIGNATURE=IMA`, `CODESIGN` oder `AUTHENTICODE` das erwartete Verfahren. Die bisherigen Kurzformen wie `-DBINARY` und `-DFIELD` gelten weiterhin.
+
+Die Datei lässt sich auf einem Prüfhost auch ohne den zugehörigen Build-Ordner lesen. Verwende für `BUILDSEAL_BINARY` das Programm selbst. Bei einer macOS-App ist das die Datei unter `Contents/MacOS/`. Die CMake-Skripte erkennen das Format anhand der Datei. Für ELF verwendet das Leseskript GNU `readelf`. PE und Mach-O liest der mitgelieferte Python-Helfer.
 
 ```sh
-cmake -DBINARY=build/MyApplication -P cmake/ReadBuildInfo.cmake
-cmake -DBINARY=build/MyApplication -DFINGERPRINT_MODE=BOTH -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=build/MyApplication -P cmake/ReadBuildSeal.cmake
+cmake -DBUILDSEAL_BINARY=build/MyApplication -DBUILDSEAL_FINGERPRINT_MODE=BOTH -P cmake/VerifyBuildSeal.cmake
 ```
 
-Ersetze den Beispielpfad durch den Pfad zur zu prüfenden Datei. `-DFIELD=version` oder `-DFIELD=build` liefert nur das einzelne Feld. Soll zusätzlich Ed25519 geprüft werden, ergänze vor `-P` die Optionen `-DSIGNATURE_MODE=BOTH -DPUBLIC_KEY=/pfad/release-public.pem`. Jeder gesetzte Modus muss zum erwarteten Release passen. Eine reine Prüfung des Fingerprints belegt keine Herausgeberidentität.
+Ersetze den Beispielpfad durch den Pfad zur zu prüfenden Datei. `-DBUILDSEAL_FIELD=version` oder `-DBUILDSEAL_FIELD=build` liefert nur das einzelne Feld. Soll zusätzlich Ed25519 geprüft werden, ergänze vor `-P` die Optionen `-DBUILDSEAL_SIGNATURE_MODE=BOTH -DBUILDSEAL_PUBLIC_KEY=/pfad/release-public.pem`. Jeder gesetzte Modus muss zum erwarteten Release passen. Eine reine Prüfung des Fingerprints belegt keine Herausgeberidentität.
 
 **Für CI und Installation** sollten die erwarteten Verfahren, Identitäten, öffentlichen Schlüssel oder Sollwerte aus einer vertrauenswürdigen Konfiguration kommen. Bei einer konkreten Auswahl prüft das Skript die angeforderten Verfahren. Für die Gesamtprüfung im konfigurierten Build-Verzeichnis verwende `cmake --build build --config Release --target MyApplication_verify`. Das Ergebnis ist nur bei Exitcode 0 erfolgreich.
 
@@ -32,22 +34,22 @@ Der Build ändert keine Kernel-, Gatekeeper- oder Windows-Richtlinien und instal
 
 ## CI-Build ohne Build-Daten
 
-`ENABLE_BUILD_INFO` steuert die ausgewählten Metadaten und eigene `CUSTOM`-Felder. `ENABLE_BUILD_COUNTER` steuert die Build-Nummer einschließlich `EVERY_BUILD`. Beide sind standardmäßig eingeschaltet. Die Signatur- und Fingerprint-Konfiguration gilt unabhängig davon.
+`BUILDSEAL_ENABLE_BUILD_INFO` steuert die ausgewählten Metadaten und eigene `CUSTOM`-Felder. `BUILDSEAL_ENABLE_BUILD_COUNTER` steuert die Build-Nummer einschließlich `EVERY_BUILD`. Beide sind standardmäßig eingeschaltet. Die Signatur- und Fingerprint-Konfiguration gilt unabhängig davon.
 
-Im folgenden Bash-Beispiel enthalten `SIGNING_KEY` und `PUBLIC_KEY` die Dateipfade des privaten und des vertrauenswürdigen öffentlichen Ed25519-Schlüssels im PEM-Format. Verwende für die nativen Signaturen zusätzlich die plattformspezifischen Optionen aus den folgenden Abschnitten.
+Im folgenden Bash-Beispiel enthalten `BUILDSEAL_SIGNING_KEY` und `BUILDSEAL_PUBLIC_KEY` die Dateipfade des privaten und des vertrauenswürdigen öffentlichen Ed25519-Schlüssels im PEM-Format. Verwende für die nativen Signaturen zusätzlich die plattformspezifischen Optionen aus den folgenden Abschnitten.
 
 ```bash
 cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release \
-    -DENABLE_BUILD_INFO=OFF -DENABLE_BUILD_COUNTER=OFF \
-    -DFINGERPRINT_MODE=BOTH -DSIGNATURE_MODE=BOTH \
-    -DSIGNING_KEY="${SIGNING_KEY:?}" -DPUBLIC_KEY="${PUBLIC_KEY:?}" &&
+    -DBUILDSEAL_ENABLE_BUILD_INFO=OFF -DBUILDSEAL_ENABLE_BUILD_COUNTER=OFF \
+    -DBUILDSEAL_FINGERPRINT_MODE=BOTH -DBUILDSEAL_SIGNATURE_MODE=BOTH \
+    -DBUILDSEAL_SIGNING_KEY="${BUILDSEAL_SIGNING_KEY:?}" -DBUILDSEAL_PUBLIC_KEY="${BUILDSEAL_PUBLIC_KEY:?}" &&
 cmake --build build-ci --config Release &&
 cmake --build build-ci --config Release --target MyApplication_verify
 ```
 
-Bei erfolgreicher Prüfung zeigt das Ergebnis ein leeres `metadata`-Objekt, `MATCH` für den Fingerprint, `VALID` für Ed25519 und `PASSED` für das Gesamtergebnis. Das eingebettete JSON enthält weiterhin `elfIntegrity` unter Linux bzw. `buildIntegrity` unter macOS und Windows. Dazu gehören Verfahren, Modus, gegebenenfalls Schlüsselkennung und die eingebetteten Prüfwerte. Das gilt auch für die Prüfung der nativen Signatur, sofern sie konfiguriert wurde.
+Bei erfolgreicher Prüfung zeigt das Ergebnis ein leeres `metadata`-Objekt, `MATCH` für den Fingerprint, `VALID` für Ed25519 und `PASSED` für das Gesamtergebnis. Das eingebettete JSON enthält weiterhin auf allen drei Plattformen `buildSeal`. Dazu gehören Verfahren, Modus, gegebenenfalls Schlüsselkennung und die eingebetteten Prüfwerte. Das gilt auch für die Prüfung der nativen Signatur, sofern sie konfiguriert wurde.
 
-`MyApplication_show_build_info` zeigt dann nur den Integritätsblock. Einzelabfragen wie `-DFIELD=version` schlagen bei einem fehlenden Feld fehl. Wenn du auch alle Integritätsverfahren abschaltest, erzeugt das Modul keine eigenen Metadaten und keine Anzeige- oder Prüfziele.
+`MyApplication_show_build_seal` zeigt dann nur den Integritätsblock. Einzelabfragen wie `-DBUILDSEAL_FIELD=version` schlagen bei einem fehlenden Feld fehl. Wenn du auch alle Integritätsverfahren abschaltest, erzeugt das Modul keine eigenen Metadaten und keine Anzeige- oder Prüfziele.
 
 ## macOS
 
@@ -57,8 +59,8 @@ Mit den Xcode Command Line Tools, CMake und Python ab 3.9 kannst du ohne Entwick
 
 ```sh
 cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_APP_BUNDLE=ON -DFINGERPRINT_MODE=BOTH \
-    -DNATIVE_SIGNATURE=ON -DMACOS_IDENTITY=- -DMACOS_HARDENED_RUNTIME=ON
+    -DBUILDSEAL_BUILD_APP_BUNDLE=ON -DBUILDSEAL_FINGERPRINT_MODE=BOTH \
+    -DBUILDSEAL_NATIVE_SIGNATURE=ON -DBUILDSEAL_MACOS_IDENTITY=- -DBUILDSEAL_MACOS_HARDENED_RUNTIME=ON
 cmake --build build-mac --config Release
 cmake --build build-mac --config Release --target MyApplication_verify
 ```
@@ -73,29 +75,29 @@ codesign --display --verbose=4 "$app"
 codesign --verify --strict --all-architectures --verbose=2 "$app"
 shasum -a 256 "$bin"
 (cd build-mac && shasum -a 256 -c MyApplication.app.sha256)
-cmake -DBINARY="$bin" -DNATIVE_SIGNATURE=CODESIGN -DIDENTITY=- \
-    -DMACOSX_BUNDLE=ON -DHARDENED_RUNTIME=ON -DFINGERPRINT_MODE=BOTH \
-    -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY="$bin" -DBUILDSEAL_NATIVE_SIGNATURE=CODESIGN -DBUILDSEAL_IDENTITY=- \
+    -DBUILDSEAL_MACOSX_BUNDLE=ON -DBUILDSEAL_HARDENED_RUNTIME=ON -DBUILDSEAL_FINGERPRINT_MODE=BOTH \
+    -P cmake/VerifyBuildSeal.cmake
 ```
 
-`codesign --display` zeigt Eigenschaften an. `codesign --verify` prüft die Signatur. Bei `-DMACOSX_BUNDLE=ON` prüft der Helfer das ganze Bundle. `MyApplication.app.sha256` und `MyApplication.app.sig` liegen neben dem Bundle. Beide beziehen sich ausschließlich auf das ausführbare Mach-O. Die App-Signatur schützt zusätzlich die versiegelten Bundle-Ressourcen. Bei einer Befehlszeilenanwendung entfallen `BUILD_APP_BUNDLE` und `MACOSX_BUNDLE`. Prüfe dann direkt die Datei `build-mac/MyApplication`.
+`codesign --display` zeigt Eigenschaften an. `codesign --verify` prüft die Signatur. Bei `-DBUILDSEAL_MACOSX_BUNDLE=ON` prüft der Helfer das ganze Bundle. `MyApplication.app.sha256` und `MyApplication.app.sig` liegen neben dem Bundle. Beide beziehen sich ausschließlich auf das ausführbare Mach-O. Die App-Signatur schützt zusätzlich die versiegelten Bundle-Ressourcen. Bei einer Befehlszeilenanwendung entfallen `BUILDSEAL_BUILD_APP_BUNDLE` und `BUILDSEAL_MACOSX_BUNDLE`. Prüfe dann direkt die Datei `build-mac/MyApplication`.
 
 ### Developer ID und optionale Notarisierung
 
-Für einen Release wählst du eine verfügbare Identität mit `security find-identity -v -p codesigning` aus. Setze `MACOS_IDENTITY` auf den vollständigen Zertifikatsnamen oder dessen 40-stellige hexadezimale Kennung. Der Schlüssel muss im Schlüsselbund des Build-Benutzers verfügbar sein. Für eine Prüfung außerhalb des Build-Verzeichnisses setze `-DIDENTITY="$MACOS_IDENTITY"`. Bei einem Namen prüft das Modul den Apple-Vertrauensanker und den Zertifikatsnamen, bei einer Kennung das konkrete Blattzertifikat.
+Für einen Release wählst du eine verfügbare Identität mit `security find-identity -v -p codesigning` aus. Setze `BUILDSEAL_MACOS_IDENTITY` auf den vollständigen Zertifikatsnamen oder dessen 40-stellige hexadezimale Kennung. Der Schlüssel muss im Schlüsselbund des Build-Benutzers verfügbar sein. Für eine Prüfung außerhalb des Build-Verzeichnisses setze `-DBUILDSEAL_IDENTITY="$BUILDSEAL_MACOS_IDENTITY"`. Bei einem Namen prüft das Modul den Apple-Vertrauensanker und den Zertifikatsnamen, bei einer Kennung das konkrete Blattzertifikat.
 
 ```sh
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_APP_BUNDLE=ON -DNATIVE_SIGNATURE=ON \
-    -DMACOS_IDENTITY="$MACOS_IDENTITY" -DMACOS_HARDENED_RUNTIME=ON \
-    -DFINGERPRINT_MODE=BOTH
+    -DBUILDSEAL_BUILD_APP_BUNDLE=ON -DBUILDSEAL_NATIVE_SIGNATURE=ON \
+    -DBUILDSEAL_MACOS_IDENTITY="$BUILDSEAL_MACOS_IDENTITY" -DBUILDSEAL_MACOS_HARDENED_RUNTIME=ON \
+    -DBUILDSEAL_FINGERPRINT_MODE=BOTH
 cmake --build build-release --config Release
 cmake --build build-release --config Release --target MyApplication_verify_native
 ```
 
-`MACOS_ENTITLEMENTS` kann auf eine eigene Plist verweisen. Eingebettete Frameworks und Hilfsprogramme müssen vor dem äußeren Bundle passend signiert sein. Das Modul signiert das angegebene Target und schaltet eine konkurrierende automatische Xcode-Signatur bei aktivierten Integritätsfunktionen für dieses Target ab.
+`BUILDSEAL_MACOS_ENTITLEMENTS` kann auf eine eigene Plist verweisen. Eingebettete Frameworks und Hilfsprogramme müssen vor dem äußeren Bundle passend signiert sein. Das Modul signiert das angegebene Target und schaltet eine konkurrierende automatische Xcode-Signatur bei aktivierten Integritätsfunktionen für dieses Target ab.
 
-**Die Notarisierung ist ausgeschaltet.** Erst mit `-DMACOS_NOTARIZE=ON -DMACOS_KEYCHAIN_PROFILE=mein-notary-profil` beim Konfigurieren des Release-Builds übermittelt der Build ein ZIP per `xcrun notarytool submit` an Apple. Lege das Profil zuvor mit `xcrun notarytool store-credentials mein-notary-profil` im Schlüsselbund an. Alternativ kann der Profilname aus `BUILDINFO_NOTARY_PROFILE` kommen. Die Notarisierung setzt Developer ID und Hardened Runtime voraus. Der Build wartet auf `Accepted`. Bei einem App-Bundle heftet er anschließend das Ticket mit `stapler` an und validiert es. Für ein einzelnes Mach-O entfällt das Anheften. Der Signiervorgang mit Entwicklerzertifikat fordert auch ohne Notarisierung einen Zeitstempel an.
+**Die Notarisierung ist ausgeschaltet.** Erst mit `-DBUILDSEAL_MACOS_NOTARIZE=ON -DBUILDSEAL_MACOS_KEYCHAIN_PROFILE=mein-notary-profil` beim Konfigurieren des Release-Builds übermittelt der Build ein ZIP per `xcrun notarytool submit` an Apple. Lege das Profil zuvor mit `xcrun notarytool store-credentials mein-notary-profil` im Schlüsselbund an. Alternativ kann der Profilname aus `BUILDSEAL_NOTARY_PROFILE` kommen. Die Notarisierung setzt Developer ID und Hardened Runtime voraus. Der Build wartet auf `Accepted`. Bei einem App-Bundle heftet er anschließend das Ticket mit `stapler` an und validiert es. Für ein einzelnes Mach-O entfällt das Anheften. Der Signiervorgang mit Entwicklerzertifikat fordert auch ohne Notarisierung einen Zeitstempel an.
 
 Für ein solches veröffentlichtes Bundle kannst du den Ticketstatus und die lokale Bewertung getrennt abfragen.
 
@@ -108,17 +110,17 @@ spctl --assess --type execute --verbose=4 build-release/MyApplication.app
 
 ### SignTool und Zertifikatsspeicher
 
-Verwende eine Developer PowerShell mit dem Windows SDK oder gib `-DBUILDINFO_SIGNTOOL=C:/Pfad/signtool.exe` an. Das Code-Signing-Zertifikat samt privatem Schlüssel muss im persönlichen Zertifikatsspeicher des Build-Benutzers verfügbar sein. In diesem Beispiel enthält `$env:WINDOWS_CERTIFICATE_THUMBPRINT` seinen 40-stelligen Hex-Fingerabdruck ohne Leerzeichen. Dieser SHA-1-Wert dient der Zertifikatsauswahl. Der Dateidigest wird mit SHA-256 berechnet.
+Verwende eine Developer PowerShell mit dem Windows SDK oder gib `-DBUILDSEAL_SIGNTOOL=C:/Pfad/signtool.exe` an. Das Code-Signing-Zertifikat samt privatem Schlüssel muss im persönlichen Zertifikatsspeicher des Build-Benutzers verfügbar sein. In diesem Beispiel enthält `$env:BUILDSEAL_WINDOWS_CERTIFICATE_THUMBPRINT` seinen 40-stelligen Hex-Fingerabdruck ohne Leerzeichen. Dieser SHA-1-Wert dient der Zertifikatsauswahl. Der Dateidigest wird mit SHA-256 berechnet.
 
 ```powershell
-$thumb = $env:WINDOWS_CERTIFICATE_THUMBPRINT
-cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release -DNATIVE_SIGNATURE=ON `
-    "-DWINDOWS_CERTIFICATE_THUMBPRINT=$thumb" -DFINGERPRINT_MODE=BOTH
+$thumb = $env:BUILDSEAL_WINDOWS_CERTIFICATE_THUMBPRINT
+cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release -DBUILDSEAL_NATIVE_SIGNATURE=ON `
+    "-DBUILDSEAL_WINDOWS_CERTIFICATE_THUMBPRINT=$thumb" -DBUILDSEAL_FINGERPRINT_MODE=BOTH
 cmake --build build-win --config Release
 cmake --build build-win --config Release --target MyApplication_verify
 ```
 
-Für einen RFC-3161-Zeitstempel ergänze `"-DWINDOWS_TIMESTAMP_URL=$env:WINDOWS_TIMESTAMP_URL"` mit der URL des gewählten Dienstes beim Konfigurieren. Ohne URL kontaktiert das Modul keinen Zeitstempeldienst. Ein Fehler beim angeforderten Zeitstempeln oder bei der anschließenden Signaturprüfung lässt den Build fehlschlagen.
+Für einen RFC-3161-Zeitstempel ergänze `"-DBUILDSEAL_WINDOWS_TIMESTAMP_URL=$env:BUILDSEAL_WINDOWS_TIMESTAMP_URL"` mit der URL des gewählten Dienstes beim Konfigurieren. Ohne URL kontaktiert das Modul keinen Zeitstempeldienst. Ein Fehler beim angeforderten Zeitstempeln oder bei der anschließenden Signaturprüfung lässt den Build fehlschlagen.
 
 ### Eine EXE ohne Programmstart prüfen
 
@@ -134,9 +136,9 @@ if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $thumb) {
 }
 signtool verify /pa /v $exe
 if ($LASTEXITCODE -ne 0) { throw 'SignTool-Prüfung fehlgeschlagen' }
-cmake "-DBINARY=$exe" -DNATIVE_SIGNATURE=AUTHENTICODE `
-    "-DCERTIFICATE_THUMBPRINT=$thumb" -DFINGERPRINT_MODE=BOTH `
-    -P cmake/VerifyBuildInfo.cmake
+cmake "-DBUILDSEAL_BINARY=$exe" -DBUILDSEAL_NATIVE_SIGNATURE=AUTHENTICODE `
+    "-DBUILDSEAL_CERTIFICATE_THUMBPRINT=$thumb" -DBUILDSEAL_FINGERPRINT_MODE=BOTH `
+    -P cmake/VerifyBuildSeal.cmake
 if ($LASTEXITCODE -ne 0) { throw 'Integritätsprüfung fehlgeschlagen' }
 ```
 
@@ -144,12 +146,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Integritätsprüfung fehlgeschlagen' }
 
 ### Authenticode beim Cross-Build
 
-Für einen Windows-Build mit `osslsigncode` übergib zusätzlich `WINDOWS_CERTIFICATE` mit dem PEM-Zertifikat einschließlich benötigter Zwischenzertifikate, `WINDOWS_PRIVATE_KEY` mit dem privaten PEM-Schlüssel und `WINDOWS_CA_FILE` mit den vertrauenswürdigen CA-Zertifikaten. Setze bei einem verschlüsselten Schlüssel die Umgebungsvariable `BUILDINFO_WIN_PASSWORD_FILE` auf den Pfad zur geschützten Passwortdatei. Die drei CMake-Argumente heißen im Abschnitt `WINDOWS` der Modul-API `CERTIFICATE`, `PRIVATE_KEY` und `CA_FILE`. Diese Variante verwendet eine explizite Vertrauenskette und prüft ebenfalls das Blattzertifikat.
+Für einen Windows-Build mit `osslsigncode` übergib zusätzlich `BUILDSEAL_WINDOWS_CERTIFICATE` mit dem PEM-Zertifikat einschließlich benötigter Zwischenzertifikate, `BUILDSEAL_WINDOWS_PRIVATE_KEY` mit dem privaten PEM-Schlüssel und `BUILDSEAL_WINDOWS_CA_FILE` mit den vertrauenswürdigen CA-Zertifikaten. Setze bei einem verschlüsselten Schlüssel die Umgebungsvariable `BUILDSEAL_WIN_PASSWORD_FILE` auf den Pfad zur geschützten Passwortdatei. Die drei CMake-Argumente heißen im Abschnitt `WINDOWS` der Modul-API `CERTIFICATE`, `PRIVATE_KEY` und `CA_FILE`. Diese Variante verwendet eine explizite Vertrauenskette und prüft ebenfalls das Blattzertifikat.
 
 ```sh
-cmake -DBINARY=build-win/MyApplication.exe -DNATIVE_SIGNATURE=AUTHENTICODE \
-    -DCERTIFICATE_THUMBPRINT="$WINDOWS_CERTIFICATE_THUMBPRINT" \
-    -DCA_FILE="$WINDOWS_CA_FILE" -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=build-win/MyApplication.exe -DBUILDSEAL_NATIVE_SIGNATURE=AUTHENTICODE \
+    -DBUILDSEAL_CERTIFICATE_THUMBPRINT="$BUILDSEAL_WINDOWS_CERTIFICATE_THUMBPRINT" \
+    -DBUILDSEAL_CA_FILE="$BUILDSEAL_WINDOWS_CA_FILE" -P cmake/VerifyBuildSeal.cmake
 ```
 
 Diese Prüfung verwendet die angegebene CA-Datei. Prüfe für die Auslieferung zusätzlich auf einem Windows-System mit der dort gültigen Vertrauensrichtlinie.
@@ -173,7 +175,7 @@ Die folgenden Befehle laufen in Bash ohne CMake und Python. Du brauchst weder de
 readelf -nW ./MyApplication
 ```
 
-Suche unter `.note.package` nach `Packaging Metadata`. Dort stehen die ausgewählten Felder wie `version` und `build` sowie bei aktivierter Integritätsfunktion `elfIntegrity`. Darin findest du `algorithm`, `mode`, gegebenenfalls `hex` und bei Signaturen `keyId`. Das Auslesen allein bestätigt weder Integrität noch Herkunft. Auch die GNU `Build ID` ist kein Ersatz für die Prüfung.
+Suche unter `.note.package` nach `Packaging Metadata`. Dort stehen die ausgewählten Felder wie `version` und `build` sowie bei aktivierter Integritätsfunktion `buildSeal`. Darin findest du `algorithm`, `mode`, gegebenenfalls `hex` und bei Signaturen `keyId`. Das Auslesen allein bestätigt weder Integrität noch Herkunft. Auch die GNU `Build ID` ist kein Ersatz für die Prüfung.
 
 ### SHA-256 ohne öffentlichen Schlüssel prüfen
 
@@ -271,20 +273,20 @@ Linux kann beim Programmstart die **vollständige ELF-Datei** gegen eine Signatu
 ### Konfiguration pro Target
 
 ```cmake
-target_build_info(MyApplication
+target_build_seal(MyApplication
     INCLUDE VERSION BUILD_NUMBER BUILD_DATE
     FINGERPRINT MODE BOTH
     SIGNATURE MODE EMBEDDED
-        PRIVATE_KEY "$ENV{SIGNING_KEY}"
+        PRIVATE_KEY "$ENV{BUILDSEAL_SIGNING_KEY}"
         KEY_ID "release-2026"
     IMA MODE DETACHED
         ALGORITHM RSA_SHA256
-        PRIVATE_KEY "$ENV{IMA_PRIVATE_KEY}"
-        CERTIFICATE "$ENV{IMA_CERTIFICATE}"
+        PRIVATE_KEY "$ENV{BUILDSEAL_IMA_PRIVATE_KEY}"
+        CERTIFICATE "$ENV{BUILDSEAL_IMA_CERTIFICATE}"
 )
 ```
 
-Jeder der drei Blöcke ist optional. Du kannst auch nur `IMA PRIVATE_KEY "…" CERTIFICATE "…"` angeben. Ohne `IMA` bleibt die Funktion ausgeschaltet. Die Option `IMA_MODE` des Beispielprojekts steht standardmäßig auf `OFF`.
+Jeder der drei Blöcke ist optional. Du kannst auch nur `IMA PRIVATE_KEY "…" CERTIFICATE "…"` angeben. Ohne `IMA` bleibt die Funktion ausgeschaltet. Die Option `BUILDSEAL_IMA_MODE` des Beispielprojekts steht standardmäßig auf `OFF`.
 
 | `IMA MODE` | Ergebnis beim Build | Verhalten von `MyApplication_verify_ima` |
 | --- | --- | --- |
@@ -296,10 +298,10 @@ Jeder der drei Blöcke ist optional. Du kannst auch nur `IMA PRIVATE_KEY "…" C
 
 ### Schlüssel und Signaturformat
 
-- Verwende für IMA einen eigenen privaten RSA-Schlüssel im PEM-Format mit mindestens 2048 Bit sowie ein dazugehöriges X.509-Zertifikat in DER oder PEM mit `Subject Key Identifier` (SKID). Falls `Key Usage` gesetzt ist, muss `digitalSignature` erlaubt sein. Bei verschlüsseltem PKCS#8 verweist `ELF_IMA_PASSWORD_FILE` auf die geschützte Passphrase-Datei.
+- Verwende für IMA einen eigenen privaten RSA-Schlüssel im PEM-Format mit mindestens 2048 Bit sowie ein dazugehöriges X.509-Zertifikat in DER oder PEM mit `Subject Key Identifier` (SKID). Falls `Key Usage` gesetzt ist, muss `digitalSignature` erlaubt sein. Bei verschlüsseltem PKCS#8 verweist `BUILDSEAL_IMA_PASSWORD_FILE` auf die geschützte Passphrase-Datei.
 - Der Build prüft die Zuordnung des Schlüssels zum Zertifikat. Beim Prüfen zählt der öffentliche Schlüssel im vorgegebenen Zertifikat. Das Modul prüft keine Zertifikatskette, Sperrlisten oder Gültigkeitszeiträume. Beschaffe das Zertifikat unabhängig vom zu prüfenden Binary. Die Vertrauensentscheidung des Kernels hängt vom Zielsystem ab.
 - IMA verwendet hier **Linux IMA v2 mit RSA PKCS#1 v1.5 und SHA-256**. Signiert werden alle endgültigen Dateibytes einschließlich der bereits eingesetzten Ed25519-Signatur und des Fingerprints. Das Setzen des Attributs verändert diese Bytes nicht. Der Wert in `MyApplication.ima` ist bereits das komplette binäre Attribut. Die Ed25519-Datei `MyApplication.sig` bleibt davon getrennt.
-- In der ELF-Note steht unter `elfIntegrity.ima`, welches Verfahren und welcher Ausgabemodus beim Build gewählt wurden. Der erste Teil der Begleitdatei enthält den neun Byte langen Linux-Header. Er beginnt mit `03 02 04` für Signatur, Version und SHA-256. Darauf folgen die letzten vier Bytes des SKID, zwei Bytes Signaturlänge in Big Endian und die RSA-Signatur. Die vier Byte lange Kennung dient der Schlüsselauswahl.
+- In der ELF-Note steht unter `buildSeal.ima`, welches Verfahren und welcher Ausgabemodus beim Build gewählt wurden. Der erste Teil der Begleitdatei enthält den neun Byte langen Linux-Header. Er beginnt mit `03 02 04` für Signatur, Version und SHA-256. Darauf folgen die letzten vier Bytes des SKID, zwei Bytes Signaturlänge in Big Endian und die RSA-Signatur. Die vier Byte lange Kennung dient der Schlüsselauswahl.
 
 ### Beispiel ohne Root-Rechte
 
@@ -316,9 +318,9 @@ openssl req -newkey rsa:3072 -x509 -sha256 -noenc -days 1 \
     -keyout "$ima_keys/ima.pem" -outform DER -out "$ima_keys/ima.der"
 
 cmake -S . -B build-ima -DCMAKE_BUILD_TYPE=Release \
-    -DIMA_MODE=DETACHED \
-    -DIMA_PRIVATE_KEY="$ima_keys/ima.pem" \
-    -DIMA_CERTIFICATE="$ima_keys/ima.der"
+    -DBUILDSEAL_IMA_MODE=DETACHED \
+    -DBUILDSEAL_IMA_PRIVATE_KEY="$ima_keys/ima.pem" \
+    -DBUILDSEAL_IMA_CERTIFICATE="$ima_keys/ima.der"
 cmake --build build-ima
 cmake --build build-ima --target MyApplication_verify_ima
 cmake --build build-ima --target MyApplication_verify
@@ -336,13 +338,13 @@ cmake --build build-ima --target MyApplication_verify
 app=/opt/myapp/MyApplication
 cert=/etc/myapp/ima.der
 
-cmake -DBINARY="$app" -DIMA_CERTIFICATE="$cert" \
-    -DIMA_FILE="$app.ima" -P cmake/ApplyImaSignature.cmake &&
-cmake -DBINARY="$app" -DIMA_CERTIFICATE="$cert" \
-    -DIMA_MODE=XATTR -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY="$app" -DBUILDSEAL_IMA_CERTIFICATE="$cert" \
+    -DBUILDSEAL_IMA_FILE="$app.ima" -P cmake/ApplyImaSignature.cmake &&
+cmake -DBUILDSEAL_BINARY="$app" -DBUILDSEAL_IMA_CERTIFICATE="$cert" \
+    -DBUILDSEAL_IMA_MODE=XATTR -P cmake/VerifyBuildSeal.cmake
 ```
 
-`ApplyImaSignature.cmake` prüft die Begleitdatei **vor dem Schreiben**, setzt das Attribut am selben geöffneten Binary und liest es zur Kontrolle zurück. Das Ziel muss eine reguläre Datei sein. Ein symbolischer Link als Ziel wird abgewiesen. Ohne `IMA_FILE` gilt `<BINARY>.ima`. Die Prüfung von `security.ima` erfolgt mit `IMA_MODE=XATTR`, selbst wenn beim Build `DETACHED` gewählt wurde. Ohne expliziten Modus richtet sich die Prüfung nach dem Build. Für einen laufenden Prozess kannst du `-DBINARY=/proc/12345/exe` und `-DIMA_MODE=XATTR` verwenden. Die unabhängige Prüfung akzeptiert das Zertifikat auch über `ELF_IMA_CERTIFICATE`.
+`ApplyImaSignature.cmake` prüft die Begleitdatei **vor dem Schreiben**, setzt das Attribut am selben geöffneten Binary und liest es zur Kontrolle zurück. Das Ziel muss eine reguläre Datei sein. Ein symbolischer Link als Ziel wird abgewiesen. Ohne `BUILDSEAL_IMA_FILE` gilt `<BUILDSEAL_BINARY>.ima`. Die Prüfung von `security.ima` erfolgt mit `BUILDSEAL_IMA_MODE=XATTR`, selbst wenn beim Build `DETACHED` gewählt wurde. Ohne expliziten Modus richtet sich die Prüfung nach dem Build. Für einen laufenden Prozess kannst du `-DBUILDSEAL_BINARY=/proc/12345/exe` und `-DBUILDSEAL_IMA_MODE=XATTR` verwenden. Die unabhängige Prüfung akzeptiert das Zertifikat auch über `BUILDSEAL_IMA_CERTIFICATE`.
 
 In der JSON-Ausgabe steht `mode` für den Modus beim Build und `checkedMode` für den tatsächlich geprüften Speicherort. Nach einer Installation mit `DETACHED` und anschließender Attributprüfung sind hier also unterschiedliche Werte zu erwarten.
 
@@ -403,9 +405,9 @@ Im Integrationstest mit Debian Linux 6.12.117 (x86-64) in einer isolierten VM wu
 Den gesamten Ordner `cmake/` übernehmen. Der folgende Aufruf setzt ein bestehendes C++-Target `MyApplication` und eine Projektversion voraus.
 
 ```cmake
-include(cmake/BuildInfo.cmake)
+include(cmake/BuildSeal.cmake)
 
-target_build_info(MyApplication
+target_build_seal(MyApplication
     INCLUDE
         VERSION BUILD_NUMBER BUILD_DATE
         GIT_COMMIT GIT_DIRTY COMPILER ARCHITECTURE
@@ -418,7 +420,7 @@ target_build_info(MyApplication
     SIGNATURE
         ALGORITHM ED25519
         MODE EMBEDDED
-        PRIVATE_KEY "$ENV{SIGNING_KEY}"
+        PRIVATE_KEY "$ENV{BUILDSEAL_SIGNING_KEY}"
         KEY_ID "release-key-2026"
 )
 ```
@@ -431,9 +433,9 @@ Die Blöcke `FINGERPRINT` und `SIGNATURE` sind optional und kombinierbar mit `EV
 | `DETACHED` | `MyApplication.sha256` für die fertige Datei | `MyApplication.sig` als rohe 64-Byte-Signatur der fertigen Datei |
 | `BOTH` | Beide Fingerprints | Beide Signaturen |
 
-`PRIVATE_KEY` erwartet einen **Dateipfad** zu einem privaten Ed25519-Schlüssel im PEM-Format. Bei verschlüsseltem PKCS#8-PEM erwartet der Build die Umgebungsvariable `ELF_SIGNING_PASSWORD_FILE` mit dem Pfad zur geschützten Passphrase-Datei. Abschließende Zeilenumbrüche werden entfernt. Lege weder Schlüsselmaterial noch Passphrasen in der CMake-Konfiguration oder im Repository ab.
+`PRIVATE_KEY` erwartet einen **Dateipfad** zu einem privaten Ed25519-Schlüssel im PEM-Format. Bei verschlüsseltem PKCS#8-PEM erwartet der Build die Umgebungsvariable `BUILDSEAL_SIGNING_PASSWORD_FILE` mit dem Pfad zur geschützten Passphrase-Datei. Abschließende Zeilenumbrüche werden entfernt. Lege weder Schlüsselmaterial noch Passphrasen in der CMake-Konfiguration oder im Repository ab.
 
-Optional kannst du im Block `SIGNATURE` zusätzlich `PUBLIC_KEY "/pfad/release-public.pem"` setzen. Der Build prüft dann, ob die Schlüssel zusammenpassen, und die Prüfziele verwenden diesen Schlüssel. Alternativ kannst du beim Prüfen `ELF_PUBLIC_KEY` als Umgebungsvariable setzen. `KEY_ID` ist eine frei wählbare Kennung zur Zuordnung. Sie verleiht einem Schlüssel kein Vertrauen. Das Modul bettet weder das private noch das öffentliche Schlüsselmaterial ein.
+Optional kannst du im Block `SIGNATURE` zusätzlich `PUBLIC_KEY "/pfad/release-public.pem"` setzen. Der Build prüft dann, ob die Schlüssel zusammenpassen, und die Prüfziele verwenden diesen Schlüssel. Alternativ kannst du beim Prüfen `BUILDSEAL_PUBLIC_KEY` als Umgebungsvariable setzen. `KEY_ID` ist eine frei wählbare Kennung zur Zuordnung. Sie verleiht einem Schlüssel kein Vertrauen. Das Modul bettet weder das private noch das öffentliche Schlüsselmaterial ein.
 
 ### Voraussetzungen für den Build und die CMake-Prüfziele
 
@@ -442,7 +444,7 @@ Optional kannst du im Block `SIGNATURE` zusätzlich `PUBLIC_KEY "/pfad/release-p
 - Für Ed25519 und IMA benötigst du zusätzlich das Python-Paket `cryptography` mit Ed25519-Unterstützung. Ein Installationsbeispiel für Debian und Ubuntu ist `sudo apt install python3-cryptography`. Prüfe die tatsächlich gewählte Installation mit `python3 -I -c "from cryptography.hazmat.primitives.asymmetric import ed25519"`.
 - Zum normalen Auslesen der ELF-Note genügt `readelf -n`. Die Anwendung selbst erhält keine neue Laufzeitabhängigkeit.
 
-Das Modul führt den Helfer mit `python3 -I` aus. Bei mehreren Python-Installationen kannst du den Interpreter im Projekt mit `-DPython3_EXECUTABLE=/pfad/python3` festlegen. Das eigenständige CMake-Prüfskript akzeptiert `-DBUILDINFO_PYTHON=/pfad/python3` und weiterhin `-DELF_PYTHON=/pfad/python3`.
+Das Modul führt den Helfer mit `python3 -I` aus. Bei mehreren Python-Installationen kannst du den Interpreter im Projekt mit `-DPython3_EXECUTABLE=/pfad/python3` festlegen. Das eigenständige CMake-Prüfskript akzeptiert `-DBUILDSEAL_PYTHON=/pfad/python3`.
 
 ## Beispiel mit einem temporären Schlüsselpaar
 
@@ -455,21 +457,21 @@ openssl genpkey -algorithm ED25519 -out "$keys/private.pem"
 openssl pkey -in "$keys/private.pem" -pubout -out "$keys/public.pem"
 
 cmake -S . -B build-signed -DCMAKE_BUILD_TYPE=Release \
-    -DFINGERPRINT_MODE=BOTH -DSIGNATURE_MODE=BOTH \
-    -DSIGNING_KEY="$keys/private.pem" -DPUBLIC_KEY="$keys/public.pem" \
-    -DKEY_ID=demo-2026
+    -DBUILDSEAL_FINGERPRINT_MODE=BOTH -DBUILDSEAL_SIGNATURE_MODE=BOTH \
+    -DBUILDSEAL_SIGNING_KEY="$keys/private.pem" -DBUILDSEAL_PUBLIC_KEY="$keys/public.pem" \
+    -DBUILDSEAL_KEY_ID=demo-2026
 cmake --build build-signed
 cmake --build build-signed --target MyApplication_show_integrity
 cmake --build build-signed --target MyApplication_verify
 ```
 
-Die Schalter `FINGERPRINT_MODE`, `SIGNATURE_MODE` und `IMA_MODE` sind Einstellungen des Beispielprojekts. Dort stehen alle drei zunächst auf `OFF`. Sie werden beim Konfigurieren in die Blöcke des Funktionsaufrufs übersetzt. Für das Beispiel oben im eigenen Projekt genügt `-DFINGERPRINT_MODE=BOTH -DSIGNATURE_MODE=EMBEDDED` im mitgelieferten Demo-Projekt.
+Die Schalter `BUILDSEAL_FINGERPRINT_MODE`, `BUILDSEAL_SIGNATURE_MODE` und `BUILDSEAL_IMA_MODE` sind Einstellungen des Beispielprojekts. Dort stehen alle drei zunächst auf `OFF`. Sie werden beim Konfigurieren in die Blöcke des Funktionsaufrufs übersetzt. Für das Beispiel oben im eigenen Projekt genügt `-DBUILDSEAL_FINGERPRINT_MODE=BOTH -DBUILDSEAL_SIGNATURE_MODE=EMBEDDED` im mitgelieferten Demo-Projekt.
 
 ### Prüfziele
 
 | Ziel | Bedeutung |
 | --- | --- |
-| `MyApplication_show_build_info` | Eingebettetes JSON mit `elfIntegrity` (Linux) oder `buildIntegrity` (macOS und Windows) anzeigen |
+| `MyApplication_show_build_seal` | Eingebettetes JSON mit `buildSeal` anzeigen |
 | `MyApplication_show_integrity` | Lesbare JSON-Diagnose mit berechneten Werten. Fehlender öffentlicher Schlüssel ergibt `NOT_VERIFIED`. Für CI eines der strikten Prüfziele verwenden. |
 | `MyApplication_verify_fingerprint` | Alle konfigurierten Fingerprints prüfen, unabhängig vom öffentlichen Schlüssel |
 | `MyApplication_verify_signature` | Alle konfigurierten Ed25519-Nachweise prüfen. Ohne vertrauenswürdigen öffentlichen Schlüssel schlägt das Ziel fehl. |
@@ -487,36 +489,40 @@ Dafür brauchst du weder den ursprünglichen Build-Ordner noch den privaten Schl
 
 ```sh
 # Nur den eingebetteten Fingerprint prüfen
-cmake -DBINARY=build-signed/MyApplication -DFINGERPRINT_MODE=EMBEDDED \
-    -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=build-signed/MyApplication -DBUILDSEAL_FINGERPRINT_MODE=EMBEDDED \
+    -P cmake/VerifyBuildSeal.cmake
 
 # PID 12345 durch die tatsächliche PID ersetzen
-cmake -DBINARY=/proc/12345/exe -DSIGNATURE_MODE=EMBEDDED \
-    -DPUBLIC_KEY="$keys/public.pem" -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=/proc/12345/exe -DBUILDSEAL_SIGNATURE_MODE=EMBEDDED \
+    -DBUILDSEAL_PUBLIC_KEY="$keys/public.pem" -P cmake/VerifyBuildSeal.cmake
 
 # Die konkrete freigegebene Datei anhand eines unabhängigen Sollwerts prüfen
-cmake -DBINARY=build-signed/MyApplication -DEXPECTED_SHA256="$RELEASE_SHA256" \
-    -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=build-signed/MyApplication -DBUILDSEAL_EXPECTED_SHA256="$RELEASE_SHA256" \
+    -P cmake/VerifyBuildSeal.cmake
 
 # Alle vier Nachweise des Demo-Builds für einen laufenden Prozess prüfen
-cmake -DBINARY=/proc/12345/exe \
-    -DFINGERPRINT_MODE=BOTH -DSIGNATURE_MODE=BOTH \
-    -DFINGERPRINT_FILE=build-signed/MyApplication.sha256 \
-    -DSIGNATURE_FILE=build-signed/MyApplication.sig \
-    -DPUBLIC_KEY="$keys/public.pem" -P cmake/VerifyBuildInfo.cmake
+cmake -DBUILDSEAL_BINARY=/proc/12345/exe \
+    -DBUILDSEAL_FINGERPRINT_MODE=BOTH -DBUILDSEAL_SIGNATURE_MODE=BOTH \
+    -DBUILDSEAL_FINGERPRINT_FILE=build-signed/MyApplication.sha256 \
+    -DBUILDSEAL_SIGNATURE_FILE=build-signed/MyApplication.sig \
+    -DBUILDSEAL_PUBLIC_KEY="$keys/public.pem" -P cmake/VerifyBuildSeal.cmake
 ```
 
-`RELEASE_SHA256` muss aus einer unabhängigen vertrauenswürdigen Quelle kommen und alle 64 Hex-Zeichen enthalten. `EXPECTED_SHA256` allein prüft den Hash der vollständigen Datei. Du kannst es mit den übrigen Optionen kombinieren. Mit `PUBLIC_KEY` ist eine Ed25519-Signatur zwingend erforderlich, mit `IMA_CERTIFICATE` eine IMA-Signatur. Das Prüfergebnis sollte im automatisierten Betrieb über den Exitcode ausgewertet werden. `NOT_REQUESTED` bedeutet, dass eine Teilprüfung bewusst ausgelassen wurde.
+`RELEASE_SHA256` muss aus einer unabhängigen vertrauenswürdigen Quelle kommen und alle 64 Hex-Zeichen enthalten. `BUILDSEAL_EXPECTED_SHA256` allein prüft den Hash der vollständigen Datei. Du kannst es mit den übrigen Optionen kombinieren. Mit `BUILDSEAL_PUBLIC_KEY` ist eine Ed25519-Signatur zwingend erforderlich, mit `BUILDSEAL_IMA_CERTIFICATE` eine IMA-Signatur. Das Prüfergebnis sollte im automatisierten Betrieb über den Exitcode ausgewertet werden. `NOT_REQUESTED` bedeutet, dass eine Teilprüfung bewusst ausgelassen wurde.
 
 Über `/proc/<PID>/exe` wird die tatsächlich vom Prozess verwendete ausführbare Datei gelesen, soweit die Zugriffsrechte reichen. Nach einem Deployment müssen externe Nachweise zum **laufenden** Build passen. Speicherveränderungen, geladene Bibliotheken und die Berechtigung zum Programmstart werden durch die Prüfung nicht abgedeckt.
 
 ## Was wird gehasht und signiert?
 
+`target_build_seal()` verwendet den JSON-Schlüssel `buildSeal`. Das Prüfsystem liest auch die bisherigen Schlüssel `elfIntegrity` auf Linux und `buildIntegrity` auf macOS und Windows. Bei diesen Altformaten bleibt das Ed25519-Präfix mit `BuildInfo` erhalten. Der letzte, fest formatierte Integritätsblock bestimmt die Variante. Nach einer fehlgeschlagenen Signaturprüfung wird keine andere Variante ausprobiert.
+
+Die externe Ed25519-Signatur über die vollständigen Dateibytes bleibt unabhängig von diesen Präfixen. Für eine Umstellung empfiehlt es sich, zuerst die neuen Prüfer und danach neue Programme auszuliefern.
+
 ### ELF
 
-Die ELF-Note `.note.package` folgt dem UAPI-Format. Das darin enthaltene Objekt `elfIntegrity` ist eine projektspezifische Erweiterung mit `format = 1`. Darin stehen Verfahren, Modus, gegebenenfalls Schlüsselkennung und die eingebetteten Werte. Das Modul reserviert feste Textfelder bereits beim Linken. Beim Füllen verändern sich weder Dateilänge noch ELF-Offsets.
+Die ELF-Note `.note.package` folgt dem UAPI-Format. Das darin enthaltene Objekt `buildSeal` ist eine projektspezifische Erweiterung mit `format = 1`. Darin stehen Verfahren, Modus, gegebenenfalls Schlüsselkennung und die eingebetteten Werte. Das Modul reserviert feste Textfelder bereits beim Linken. Beim Füllen verändern sich weder Dateilänge noch ELF-Offsets.
 
-1. Die eingebettete Ed25519-Signatur verwendet das ASCII-Präfix `ELF-BuildInfo-Ed25519-v1` mit einem abschließenden Nullbyte, gefolgt von der vollständigen Datei. Die eingebetteten Hex-Felder für Fingerprint und Signatur sind dafür mit dem ASCII-Zeichen `0` gefüllt. Das Präfix trennt dieses Format von der externen Signatur.
+1. Die eingebettete Ed25519-Signatur verwendet das ASCII-Präfix `ELF-BuildSeal-Ed25519-v1` mit einem abschließenden Nullbyte, gefolgt von der vollständigen Datei. Die eingebetteten Hex-Felder für Fingerprint und Signatur sind dafür mit dem ASCII-Zeichen `0` gefüllt. Das Präfix trennt dieses Format von der externen Signatur.
 2. Der eingebettete Fingerprint ist SHA-256 über die Datei einschließlich der bereits eingesetzten Signatur. Nur das eigene Hex-Feld wird durch 64 Zeichen `0` (jeweils `0x30`) ersetzt. Ein beschädigtes Signaturfeld fällt so auch ohne öffentlichen Schlüssel auf. Die Signaturprüfung verlangt zusätzlich einen korrekten eingebetteten Fingerprint, falls vorhanden.
 3. Die externe Prüfsumme und die externe Ed25519-Signatur beziehen sich direkt auf alle finalen Dateibytes. Deshalb kann sich der eingebettete SHA-256-Wert vom externen unterscheiden. In der Ausgabe von `MyApplication_show_integrity` entspricht `fileSha256` dem Ergebnis von `sha256sum`.
 
@@ -524,9 +530,9 @@ Die externen Nachweise lassen sich direkt mit den Standardbefehlen prüfen. Das 
 
 ### PE und Mach-O
 
-Windows und macOS verwenden den JSON-Schlüssel `buildIntegrity`. Das Modul füllt zuerst die vordefinierten Hex-Felder, dann signiert das native Werkzeug. Anschließend vergleicht das Modul die geschützten Bytes vor und nach dem Signieren. Bei Abweichungen bricht der Build ab. Erst danach entstehen die externen Nachweise über die vollständige fertige Datei.
+Windows und macOS verwenden den JSON-Schlüssel `buildSeal`. Das Modul füllt zuerst die vordefinierten Hex-Felder, dann signiert das native Werkzeug. Anschließend vergleicht das Modul die geschützten Bytes vor und nach dem Signieren. Bei Abweichungen bricht der Build ab. Erst danach entstehen die externen Nachweise über die vollständige fertige Datei.
 
-Für die eingebetteten Werte verwendet das Modul auf beiden Plattformen dieselbe Reihenfolge wie unter Linux. Das Präfix für Ed25519 lautet `PE-BuildInfo-Ed25519-v1` bzw. `MACHO-BuildInfo-Ed25519-v1` mit abschließendem Nullbyte. Die folgenden formatbedingten Ausnahmen verhindern, dass sich die eingebetteten und die nativen Signaturen gegenseitig verändern.
+Für die eingebetteten Werte verwendet das Modul auf beiden Plattformen dieselbe Reihenfolge wie unter Linux. Das Präfix für Ed25519 lautet `PE-BuildSeal-Ed25519-v1` bzw. `MACHO-BuildSeal-Ed25519-v1` mit abschließendem Nullbyte. Die folgenden formatbedingten Ausnahmen verhindern, dass sich die eingebetteten und die nativen Signaturen gegenseitig verändern.
 
 - **PE**. Das Modul setzt die PE-Prüfsumme in der Prüfdarstellung auf null. Nur bei konfiguriertem Authenticode setzt es zusätzlich den Verzeichniseintrag der Zertifikatstabelle auf null, schließt die angehängte Zertifikatstabelle aus und füllt bis zur nächsten 8-Byte-Grenze mit Nullbytes auf. Es prüft die Grenzen der Tabelle und die Ressource 47001.
 - **Mach-O**. Die Prüfdarstellung beginnt mit den vier Formatbytes. Pro Architektur folgen die Länge als vorzeichenlose 64-Bit-Zahl in Big Endian und der Inhalt bis zum nativen Signaturblock. Bei vorhandener Signatur werden die Größe in `LC_CODE_SIGNATURE` und die beiden Größenfelder `vmsize` und `filesize` von `__LINKEDIT` auf null gesetzt. Bei Universal Binaries müssen alle Architekturen dasselbe JSON enthalten. Der äußere Index und die Ausrichtungslücken können sich durch eine Signatur ändern.
@@ -541,12 +547,12 @@ Die externen Dateien `.sha256`, `.sig` und `.ima` liegen je nach Konfiguration n
 ## Tests
 
 ```sh
-cmake -S . -B build-tests -DBUILDINFO_INTEGRITY_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build-tests -DBUILDSEAL_INTEGRITY_TESTS=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-tests --config Release
 ctest --test-dir build-tests -C Release --output-on-failure -j 4
 ```
 
-Auf macOS und Windows bauen die Tests isolierte Beispielprojekte und prüfen Version, Zähler, Integrität, geänderte Binärdaten und fehlende Nachweise. Mit `BUILDINFO_INTEGRITY_TESTS` kommt ein temporärer Ed25519-Schlüssel hinzu. Auf einem Mac wird auch die Ad-hoc-Signatur eines App-Bundles getestet. Mit `osslsigncode` und den erweiterten Tests wird ein Windows-Programm mit einem selbst erzeugten Testzertifikat signiert. Die Tests installieren kein Zertifikat und starten keine Notarisierung.
+Auf macOS und Windows bauen die Tests isolierte Beispielprojekte und prüfen Version, Zähler, Integrität, geänderte Binärdaten und fehlende Nachweise. Mit `BUILDSEAL_INTEGRITY_TESTS` kommt ein temporärer Ed25519-Schlüssel hinzu. Auf einem Mac wird auch die Ad-hoc-Signatur eines App-Bundles getestet. Mit `osslsigncode` und den erweiterten Tests wird ein Windows-Programm mit einem selbst erzeugten Testzertifikat signiert. Die Tests installieren kein Zertifikat und starten keine Notarisierung.
 
 Die erweiterten Linux-Tests benötigen `cryptography`, OpenSSL 3 und `sha256sum`. Sie erzeugen temporäre Schlüssel und prüfen sämtliche Moduskombinationen, beschädigte oder fehlende Nachweise, verschlüsselte Schlüssel, Schlüsselwechsel, manipulierte Dateien und die PID-Abfrage. Nur der PID-Test startet ein kurzlebiges, eigens kompiliertes Testprogramm.
 
@@ -554,7 +560,7 @@ Die IMA-Tests kontrollieren zusätzlich Header, Zertifikatswechsel, verschlüsse
 
 ## Bash-Skript für eingebettete Nachweise
 
-Der folgende Code ist vollständig und lässt sich als `check-embedded.sh` speichern. Er ist auf die kompakte `.note.package` dieses Moduls mit `elfIntegrity.format = 1` zugeschnitten. Verwende eine vertrauenswürdige Kopie des Skripts. Es benötigt weder `jq` noch `xxd`. Getestet wurde es mit Bash 5.2, GNU Binutils 2.44, GNU Coreutils 9.7 und OpenSSL 3.5.10 unter Linux auf x86-64.
+Der folgende Code ist vollständig und lässt sich als `check-embedded.sh` speichern. Er ist auf die kompakte `.note.package` dieses Moduls mit `buildSeal.format = 1` zugeschnitten. Verwende eine vertrauenswürdige Kopie des Skripts. Es benötigt weder `jq` noch `xxd`. Getestet wurde es mit Bash 5.2, GNU Binutils 2.44, GNU Coreutils 9.7 und OpenSSL 3.5.10 unter Linux auf x86-64.
 
 Das Skript ermittelt den Datei-Offset der ELF-Note mit `readelf -SW`. Durch `LC_ALL=C` zählen auch bei Umlauten die Bytes. Es ändert nur die reservierten Hex-Felder einer privaten Arbeitskopie. Eine globale Textersetzung im Binary könnte andere Daten treffen.
 
@@ -608,10 +614,17 @@ pad=$((size - 16 - ${#json}))
 [[ -z $(tail -c "$pad" "$tmp/note" | od -An -tx1 | tr -d '0[:space:]') ]] ||
     fail 'Ungültige Füllbytes'
 
-# Nur das letzte, kompakt geschriebene elfIntegrity-Objekt des Moduls auswerten.
-marker='"elfIntegrity":{"format":1,'
+# Der letzte Integritätsblock legt zugleich das Präfix für Ed25519 fest.
+marker='"buildSeal":{"format":1,'
+legacy='"elfIntegrity":{"format":1,'
 fields=${json##*"$marker"}
-[[ $fields != "$json" ]] || fail 'elfIntegrity im Format 1 fehlt'
+old_fields=${json##*"$legacy"}
+scheme=BuildSeal
+if (( ${#old_fields} < ${#fields} )); then
+    fields=$old_fields
+    scheme=BuildInfo
+fi
+[[ $fields != "$json" ]] || fail 'BuildSeal-Integritätsblock im Format 1 fehlt'
 base=$((off + 16 + ${#json} - ${#fields}))
 rest=$fields
 fp='' sig=''
@@ -661,7 +674,7 @@ if [[ $1 != fingerprint ]]; then
     for ((i=0; i<128; i+=2)); do
         printf '%b' "\\x${sig:i:2}"
     done > "$tmp/sig"
-    printf 'ELF-BuildInfo-Ed25519-v1\0' > "$tmp/input"
+    printf 'ELF-%s-Ed25519-v1\0' "$scheme" > "$tmp/input"
     cat "$tmp/elf" >> "$tmp/input"
     openssl pkeyutl -verify -rawin -pubin -inkey "$3" \
         -in "$tmp/input" -sigfile "$tmp/sig"

@@ -15,8 +15,9 @@ from cryptography.hazmat.primitives import serialization as ser
 
 def run(*args, ok=True, cwd=None, extra=None):
     env = os.environ.copy()
-    for name in ("SIGNING_KEY", "ELF_SIGNING_PASSWORD_FILE", "ELF_PUBLIC_KEY",
-                 "ELF_IMA_PASSWORD_FILE", "ELF_IMA_CERTIFICATE"):
+    for name in ("SIGNING_KEY", "BUILDSEAL_SIGNING_KEY", "ELF_SIGNING_PASSWORD_FILE",
+                 "ELF_PUBLIC_KEY", "ELF_IMA_PASSWORD_FILE", "ELF_IMA_CERTIFICATE", "BUILDSEAL_SIGNING_PASSWORD_FILE", "BUILDSEAL_PUBLIC_KEY",
+                 "BUILDSEAL_IMA_PASSWORD_FILE", "BUILDSEAL_IMA_CERTIFICATE"):
         env.pop(name, None)
     env.update(LC_ALL="C", SOURCE_DATE_EPOCH="1700000000")
     env.update(extra or {})
@@ -57,7 +58,7 @@ class Project:
         shutil.copytree(self.repo / "cmake", self.src / "cmake")
         for name in ("main.cpp", "CMakeLists.txt"):
             shutil.copy(self.repo / name, self.src / name)
-        self.verify_script = self.src / "cmake/VerifyElfBuildInfo.cmake"
+        self.verify_script = self.src / "cmake/VerifyBuildSeal.cmake"
         self.cmake = args.cmake
         self.dir = work / "build folder"
         self.app = self.dir / ("Release" if "Multi-Config" in args.generator else "") / "MyApplication"
@@ -73,22 +74,65 @@ class Project:
                       "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-s"]
 
     def configure(self, fp, sig, *options, pub=True, ok=True):
-        return run(*self.setup, "-DFINGERPRINT_MODE=" + fp, "-DSIGNATURE_MODE=" + sig,
-                   "-DSIGNING_KEY=" + str(self.priv),
-                   "-DPUBLIC_KEY=" + (str(self.pub) if pub else ""), *options, ok=ok)
+        return run(*self.setup, "-DBUILDSEAL_FINGERPRINT_MODE=" + fp, "-DBUILDSEAL_SIGNATURE_MODE=" + sig,
+                   "-DBUILDSEAL_SIGNING_KEY=" + str(self.priv),
+                   "-DBUILDSEAL_PUBLIC_KEY=" + (str(self.pub) if pub else ""), *options, ok=ok)
 
     def build(self, suffix="", **kwargs):
         return run(self.cmake, "--build", self.dir, "--config", "Release",
                    "--target", "MyApplication" + suffix, **kwargs)
 
     def verify(self, binary=None, ok=True, **settings):
-        result = run(self.cmake, "-DBINARY=" + str(binary or self.app),
-                     *(f"-D{k}={v}" for k, v in settings.items()), "-P", self.verify_script, ok=ok)
+        result = run(self.cmake, "-DBUILDSEAL_BINARY=" + str(binary or self.app),
+                     *(f"-DBUILDSEAL_{k}={v}" for k, v in settings.items()), "-P", self.verify_script, ok=ok)
         return json.loads(result) if result else {}
 
     def metadata(self):
-        return json.loads(run(self.cmake, "-DBINARY=" + str(self.app),
-                              "-P", self.src / "cmake/ReadElfBuildInfo.cmake"))
+        return json.loads(run(self.cmake, "-DBUILDSEAL_BINARY=" + str(self.app),
+                              "-P", self.src / "cmake/ReadBuildSeal.cmake"))
+
+    def compatibility(self):
+        # Existing build directory and previous command-line options.
+        old_counter = self.dir / "elf-info/MyApplication/Release/counter.txt"
+        old_counter.parent.mkdir(parents=True)
+        old_counter.write_text("41\n")
+        run(*self.setup, "-DFINGERPRINT_MODE=BOTH", "-DSIGNATURE_MODE=BOTH",
+            f"-DSIGNING_KEY={self.priv}", f"-DPUBLIC_KEY={self.pub}")
+        self.build()
+        assert self.metadata()["build"] == 42 and "buildSeal" in self.metadata()
+        self.build("_show_build_info")
+        self.build("_verify")
+        run(*self.setup, "-DFINGERPRINT_MODE=DETACHED")
+        self.build()
+        assert self.metadata()["buildSeal"]["fingerprint"]["mode"] == "DETACHED"
+        self.build("_verify")
+
+        # Old entry points retain their previous JSON key and signature domain.
+        # BuildSeal and the independent OpenSSL script must verify these files.
+        fixture = self.src/"CMakeLists.txt"
+        for module, function in (("BuildInfo", "target_build_info"),
+                                 ("ElfBuildInfo", "target_elf_build_info")):
+            fixture.write_text(f'''cmake_minimum_required(VERSION 3.20)
+project(Previous VERSION 1.0 LANGUAGES CXX)
+include(cmake/{module}.cmake)
+add_executable(MyApplication main.cpp)
+{function}(MyApplication INCLUDE VERSION BUILD_NUMBER
+    CUSTOM message "first;second"
+    FINGERPRINT MODE BOTH
+    SIGNATURE MODE BOTH PRIVATE_KEY "${{SIGNING_KEY}}" PUBLIC_KEY "${{PUBLIC_KEY}}")
+''')
+            run(*self.setup)
+            self.build()
+            doc = self.metadata()
+            assert "elfIntegrity" in doc and "buildSeal" not in doc
+            assert doc["message"] == "first;second"
+            self.build("_verify")
+            self.verify(PUBLIC_KEY=self.pub, FINGERPRINT_MODE="BOTH", SIGNATURE_MODE="BOTH")
+            run("bash", self.repo / "check-embedded.sh", "all", self.app, self.pub)
+            run(self.cmake, f"-DBINARY={self.app}", f"-DPUBLIC_KEY={self.pub}",
+                "-P", self.src/f"cmake/Verify{module}.cmake")
+            assert json.loads(run(self.cmake, f"-DBINARY={self.app}",
+                                  "-P", self.src/f"cmake/Read{module}.cmake")) == doc
 
     def combination(self, fp, sig):
         self.configure(fp, sig)
@@ -103,7 +147,7 @@ class Project:
         assert self.sig.exists() == (sig in ("DETACHED", "BOTH"))
         meta = self.metadata()
         assert meta["build"] == 1
-        spec = meta["elfIntegrity"]
+        spec = meta["buildSeal"]
         full = hashlib.sha256(binary).hexdigest()
         report = self.verify(**({"PUBLIC_KEY": self.pub} if sig != "OFF" else {}))
         assert report["result"] == "PASSED" and report["fileSha256"] == full
@@ -131,34 +175,34 @@ class Project:
                     normalized = normalized.replace(spec["fingerprint"]["hex"].encode(), b"0"*64)
                 message = self.work / "message"
                 signature = self.work / "signature"
-                message.write_bytes(b"ELF-BuildInfo-Ed25519-v1\x00" + normalized)
+                message.write_bytes(b"ELF-BuildSeal-Ed25519-v1\x00" + normalized)
                 signature.write_bytes(bytes.fromhex(stored.decode()))
                 run("openssl", "pkeyutl", "-verify", "-pubin", "-rawin", "-inkey", self.pub,
                     "-in", message, "-sigfile", signature)
 
         # Repeat every fingerprint/signature combination without build data.
-        self.configure(fp, sig, "-DENABLE_BUILD_INFO=OFF", "-DENABLE_BUILD_COUNTER=OFF",
-                       "-DCOUNT_EVERY_BUILD=ON")
+        self.configure(fp, sig, "-DBUILDSEAL_ENABLE_BUILD_INFO=OFF", "-DBUILDSEAL_ENABLE_BUILD_COUNTER=OFF",
+                       "-DBUILDSEAL_COUNT_EVERY_BUILD=ON")
         self.build()
-        assert set(self.metadata()) == {"elfIntegrity"}
+        assert set(self.metadata()) == {"buildSeal"}
         self.build("_verify")
         assert self.fp.exists() == (fp in ("DETACHED", "BOTH"))
         assert self.sig.exists() == (sig in ("DETACHED", "BOTH"))
-        assert (self.dir/"elf-info/MyApplication/Release/counter.txt").read_text().strip() == "1"
+        assert (self.dir/"buildseal/MyApplication/Release/counter.txt").read_text().strip() == "1"
 
     def controls(self):
         key, cert = ima_keys(self.work / "ima")
-        state = self.dir/"elf-info/MyApplication/Release"
+        state = self.dir/"buildseal/MyApplication/Release"
         counter = state/"counter.txt"
-        options = ["-DCOUNT_EVERY_BUILD=ON", "-DNATIVE_SIGNATURE=ON",
-                   f"-DIMA_PRIVATE_KEY={key}", f"-DIMA_CERTIFICATE={cert}"]
+        options = ["-DBUILDSEAL_COUNT_EVERY_BUILD=ON", "-DBUILDSEAL_NATIVE_SIGNATURE=ON",
+                   f"-DBUILDSEAL_IMA_PRIVATE_KEY={key}", f"-DBUILDSEAL_IMA_CERTIFICATE={cert}"]
         for info, count, number in (("OFF", "OFF", 0), ("OFF", "ON", 1), ("ON", "OFF", 1),
                                     ("ON", "ON", 2), ("OFF", "OFF", 2)):
-            self.configure("BOTH", "BOTH", *options, f"-DENABLE_BUILD_INFO={info}",
-                           f"-DENABLE_BUILD_COUNTER={count}")
+            self.configure("BOTH", "BOTH", *options, f"-DBUILDSEAL_ENABLE_BUILD_INFO={info}",
+                           f"-DBUILDSEAL_ENABLE_BUILD_COUNTER={count}")
             self.build()
             doc = self.metadata()
-            assert set(doc.pop("elfIntegrity")) == {"format", "fingerprint", "signature", "ima"}
+            assert set(doc.pop("buildSeal")) == {"format", "fingerprint", "signature", "ima"}
             if count == "ON":
                 assert doc.pop("build") == number
             else:
@@ -194,16 +238,16 @@ class Project:
         # a clean transition back to an ordinary binary without any note.
         self.configure("OFF", "OFF", *options)
         self.build()
-        assert set(self.metadata()["elfIntegrity"]) == {"format", "ima"}
+        assert set(self.metadata()["buildSeal"]) == {"format", "ima"}
         self.build("_verify")
         assert self.ima_file.exists() and not self.fp.exists() and not self.sig.exists()
-        self.configure("OFF", "OFF", "-DNATIVE_SIGNATURE=OFF", "-DIMA_MODE=OFF")
+        self.configure("OFF", "OFF", "-DBUILDSEAL_NATIVE_SIGNATURE=OFF", "-DBUILDSEAL_IMA_MODE=OFF")
         self.build()
         assert ".note.package" not in run("readelf", "-SW", self.app)
         assert not self.ima_file.exists() and counter.read_text().strip() == "2"
 
     def tamper(self):
-        self.configure("BOTH", "BOTH", "-DCOUNT_EVERY_BUILD=ON")
+        self.configure("BOTH", "BOTH", "-DBUILDSEAL_COUNT_EVERY_BUILD=ON")
         self.build()
         original = self.app.read_bytes()
         fp = self.fp.read_bytes()
@@ -217,7 +261,7 @@ class Project:
             self.build(target, ok=False)
         assert self.app.read_bytes() == damaged and self.sig.read_bytes() == sig
         # Even if an attacker recomputes BOTH hashes, the signature must still fail.
-        inner = self.metadata()["elfIntegrity"]["fingerprint"]["hex"].encode()
+        inner = self.metadata()["buildSeal"]["fingerprint"]["hex"].encode()
         fixed = hashlib.sha256(damaged.replace(inner, b"0"*64)).hexdigest().encode()
         forgery = damaged.replace(inner, fixed)
         self.app.write_bytes(forgery)
@@ -228,7 +272,7 @@ class Project:
         self.app.write_bytes(original)
         self.fp.write_bytes(fp)
         for field in ("fingerprint", "signature"):
-            old = self.metadata()["elfIntegrity"][field]["hex"].encode()
+            old = self.metadata()["buildSeal"][field]["hex"].encode()
             new = (b"a" if old[:1] != b"a" else b"b") + old[1:]
             self.app.write_bytes(original.replace(old, new))
             for mode in ("FINGERPRINT_MODE", "SIGNATURE_MODE"):
@@ -257,7 +301,7 @@ class Project:
         self.priv, self.pub = generate_keys(self.work / "encrypted", password)
         password_file = self.work / "secret"
         password_file.write_bytes(password + b"\n")
-        env = {"ELF_SIGNING_PASSWORD_FILE": str(password_file)}
+        env = {"BUILDSEAL_SIGNING_PASSWORD_FILE": str(password_file)}
         self.configure("EMBEDDED", "EMBEDDED", pub=False)
         self.build(ok=False)
         self.build(extra=env)
@@ -265,11 +309,11 @@ class Project:
         assert "NOT_VERIFIED" in self.build("_show_integrity")
         self.build("_verify_fingerprint")
         self.build("_verify_signature", ok=False)
-        self.build("_verify_signature", extra={"ELF_PUBLIC_KEY": str(self.pub)})
+        self.build("_verify_signature", extra={"BUILDSEAL_PUBLIC_KEY": str(self.pub)})
         _, wrong = generate_keys(self.work / "wrong")
         self.verify(PUBLIC_KEY=wrong, ok=False)
         self.verify(PUBLIC_KEY=self.pub)
-        self.configure("EMBEDDED", "EMBEDDED", "-DPUBLIC_KEY=" + str(wrong))
+        self.configure("EMBEDDED", "EMBEDDED", "-DBUILDSEAL_PUBLIC_KEY=" + str(wrong))
         self.build(ok=False, extra=env)
         self.configure("EMBEDDED", "EMBEDDED")
         self.build(extra=env)
@@ -307,8 +351,8 @@ class Project:
     def errors(self):
         self.configure("INVALID", "OFF", ok=False)
         self.configure("OFF", "BAD", ok=False)
-        self.configure("OFF", "BOTH", "-DSIGNING_KEY=", ok=False)
-        self.configure("OFF", "EMBEDDED", "-DSIGNING_KEY=/missing/ed25519.pem", ok=False)
+        self.configure("OFF", "BOTH", "-DBUILDSEAL_SIGNING_KEY=", ok=False)
+        self.configure("OFF", "EMBEDDED", "-DBUILDSEAL_SIGNING_KEY=/missing/ed25519.pem", ok=False)
         self.configure("EMBEDDED", "OFF")
         self.build()
         self.verify(SIGNATURE_MODE="EMBEDDED", PUBLIC_KEY=self.pub, ok=False)
@@ -331,16 +375,16 @@ class Project:
         self.fp.write_text("Manuell abgelegte Referenz")
         self.configure("OFF", "OFF")
         self.build()
-        assert "elfIntegrity" not in self.metadata()
+        assert "buildSeal" not in self.metadata()
         assert not self.sig.exists() and self.fp.read_text() == "Manuell abgelegte Referenz"
 
     def ima_setup(self, key, cert, mode="DETACHED", others="OFF", ok=True):
-        return self.configure(others, others, "-DIMA_MODE=" + mode, "-DIMA_PRIVATE_KEY=" + str(key),
-                              "-DIMA_CERTIFICATE=" + str(cert), ok=ok)
+        return self.configure(others, others, "-DBUILDSEAL_IMA_MODE=" + mode, "-DBUILDSEAL_IMA_PRIVATE_KEY=" + str(key),
+                              "-DBUILDSEAL_IMA_CERTIFICATE=" + str(cert), ok=ok)
 
     def apply(self, cert, binary, ok=True):
-        return run(self.cmake, "-DBINARY=" + str(binary), "-DIMA_CERTIFICATE=" + str(cert),
-                   "-DIMA_FILE=" + str(self.ima_file), "-P", self.src / "cmake/ApplyImaSignature.cmake",
+        return run(self.cmake, "-DBUILDSEAL_BINARY=" + str(binary), "-DBUILDSEAL_IMA_CERTIFICATE=" + str(cert),
+                   "-DBUILDSEAL_IMA_FILE=" + str(self.ima_file), "-P", self.src / "cmake/ApplyImaSignature.cmake",
                    ok=ok)
 
     def ima(self):
@@ -350,7 +394,7 @@ class Project:
         original = self.app.read_bytes()
         signature = self.ima_file.read_bytes()
         assert b"PRIVATE KEY" not in original and str(key).encode() not in original
-        assert self.metadata()["elfIntegrity"]["ima"] == {
+        assert self.metadata()["buildSeal"]["ima"] == {
             "algorithm": "RSA_SHA256", "mode": "DETACHED", "version": 2}
         assert len(signature) == 265 and signature[:3] == bytes.fromhex("030204")
         assert int.from_bytes(signature[7:9], "big") == len(signature) - 9
@@ -391,16 +435,16 @@ class Project:
         self.app.write_bytes(original)
         assert self.metadata()["build"] == 1
         self.build("_verify")
-        self.configure("BOTH", "BOTH", "-DIMA_MODE=OFF")
+        self.configure("BOTH", "BOTH", "-DBUILDSEAL_IMA_MODE=OFF")
         self.build()
         assert not self.ima_file.exists() and self.sig.exists() and self.fp.exists()
-        assert "ima" not in self.metadata()["elfIntegrity"]
+        assert "ima" not in self.metadata()["buildSeal"]
         self.verify(IMA_CERTIFICATE=cert, ok=False)
 
     def ima_keys(self):
         password = self.work / "secret"
         password.write_text(os.urandom(16).hex() + "\n")
-        env = {"ELF_IMA_PASSWORD_FILE": str(password)}
+        env = {"BUILDSEAL_IMA_PASSWORD_FILE": str(password)}
         key, cert = ima_keys(self.work / "encrypted ima", password)
         other, wrong = ima_keys(self.work / "other")
         _, missing_skid = ima_keys(self.work / "no skid", skid="none")
@@ -428,13 +472,13 @@ class Project:
         self.verify(IMA_CERTIFICATE=cert, ok=False)
         self.verify(IMA_CERTIFICATE=wrong)
         self.ima_file.write_bytes(b"foreign")
-        self.configure("OFF", "OFF", "-DIMA_MODE=OFF")
+        self.configure("OFF", "OFF", "-DBUILDSEAL_IMA_MODE=OFF")
         self.build()
         assert self.ima_file.read_bytes() == b"foreign"
 
     def ima_xattr(self):
         # Keep this test unprivileged. Only this temporary copy maps the namespace.
-        program = self.src / "cmake/elf_integrity.py"
+        program = self.src / "cmake/buildseal.py"
         code = program.read_text()
         assert code.count('IMA_ATTR = "security.ima"') == 1
         program.write_text(code.replace('IMA_ATTR = "security.ima"', 'IMA_ATTR = "user.ima"'))

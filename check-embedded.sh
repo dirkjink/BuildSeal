@@ -45,10 +45,17 @@ pad=$((size - 16 - ${#json}))
 [[ -z $(tail -c "$pad" "$tmp/note" | od -An -tx1 | tr -d '0[:space:]') ]] ||
     fail 'Ungültige Füllbytes'
 
-# Nur das letzte, kompakt geschriebene elfIntegrity-Objekt des Moduls auswerten.
-marker='"elfIntegrity":{"format":1,'
+# Der letzte Integritätsblock legt zugleich das Präfix für Ed25519 fest.
+marker='"buildSeal":{"format":1,'
+legacy='"elfIntegrity":{"format":1,'
 fields=${json##*"$marker"}
-[[ $fields != "$json" ]] || fail 'elfIntegrity im Format 1 fehlt'
+old_fields=${json##*"$legacy"}
+scheme=BuildSeal
+if (( ${#old_fields} < ${#fields} )); then
+    fields=$old_fields
+    scheme=BuildInfo
+fi
+[[ $fields != "$json" ]] || fail 'BuildSeal-Integritätsblock im Format 1 fehlt'
 base=$((off + 16 + ${#json} - ${#fields}))
 rest=$fields
 fp='' sig=''
@@ -98,7 +105,7 @@ if [[ $1 != fingerprint ]]; then
     for ((i=0; i<128; i+=2)); do
         printf '%b' "\\x${sig:i:2}"
     done > "$tmp/sig"
-    printf 'ELF-BuildInfo-Ed25519-v1\0' > "$tmp/input"
+    printf 'ELF-%s-Ed25519-v1\0' "$scheme" > "$tmp/input"
     cat "$tmp/elf" >> "$tmp/input"
     openssl pkeyutl -verify -rawin -pubin -inkey "$3" \
         -in "$tmp/input" -sigfile "$tmp/sig"

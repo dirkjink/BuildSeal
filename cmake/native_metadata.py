@@ -30,7 +30,7 @@ def resource(args, info):
             raise ValueError("Ungültiger Text in Windows-Ressource.")
         return '"' + value.replace("\\", "\\\\").replace('"', '""') + '\\0"'
 
-    rc = ['#pragma code_page(65001)', 'LANGUAGE 0, 0', '47001 RCDATA "build-info.json"']
+    rc = ['#pragma code_page(65001)', 'LANGUAGE 0, 0', '47001 RCDATA "buildseal.json"']
     if "version" in info or "build" in info:
         fv, pv = version_fields(str(info.get("version", "0")), info.get("build"))
         strings = {"FileVersion": ".".join(map(str, fv))}
@@ -44,16 +44,16 @@ def resource(args, info):
         rc.extend(f'VALUE "{k}", {rc_string(v)}' for k, v in strings.items())
         rc.extend(['END', 'END', 'BLOCK "VarFileInfo"', 'BEGIN',
                    'VALUE "Translation", 0x0409, 1200', 'END', 'END'])
-    (args.dir/"build-info.rc").write_text("\n".join(rc)+"\n", encoding="utf-8")
+    (args.dir/"buildseal.rc").write_text("\n".join(rc)+"\n", encoding="utf-8")
     if args.windres:
-        cmd = [args.rc, "--codepage=65001", "-i", "build-info.rc", "-O", "coff", "-o", "build-info.obj"]
+        cmd = [args.rc, "--codepage=65001", "-i", "buildseal.rc", "-O", "coff", "-o", "buildseal.obj"]
     else:
-        cmd = [args.rc, "/nologo", "/c", "65001", "/fo", "build-info.res", "build-info.rc"]
+        cmd = [args.rc, "/nologo", "/c", "65001", "/fo", "buildseal.res", "buildseal.rc"]
     subprocess.run(cmd, cwd=args.dir, check=True)
 
 
 def plist(args, info):
-    dest = args.bundle / "Contents/Info.plist" if args.bundle else args.dir/"build-info.plist"
+    dest = args.bundle / "Contents/Info.plist" if args.bundle else args.dir/"buildseal.plist"
     previous = b""
     if args.bundle:
         previous = dest.read_bytes()
@@ -77,7 +77,7 @@ def plist(args, info):
         fmt = plistlib.FMT_BINARY if previous.startswith(b"bplist") else plistlib.FMT_XML
         raw = plistlib.dumps(values, fmt=fmt, sort_keys=False)
     if not dest.exists() or dest.read_bytes() != raw:
-        temp = dest.with_suffix(".plist.buildinfo-tmp")
+        temp = dest.with_suffix(".plist.buildseal-tmp")
         temp.write_bytes(raw)
         os.replace(temp, dest)
 
@@ -93,7 +93,7 @@ def main():
     parser.add_argument("--windres", action="store_true")
     parser.add_argument("--dll", action="store_true")
     args = parser.parse_args()
-    info = json.loads((args.dir/"build-info.json").read_bytes())
+    info = json.loads((args.dir/"buildseal.json").read_bytes())
     # A CUSTOM field named "version" is not necessarily a numeric version.
     info = {k: info[k] for k in args.fields.split(",") if k in info}
     if args.rc:

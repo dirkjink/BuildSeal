@@ -1,7 +1,7 @@
 include_guard(GLOBAL)
 
 # Die Textform bleibt auch auf CMake 3.20 und bei UTF-8 identisch.
-function(_elf_quote out text)
+function(_buildseal_quote out text)
     string(ASCII 1 first)
     string(ASCII 31 last)
     if("${text}" MATCHES "[${first}-${last}]")
@@ -13,10 +13,10 @@ function(_elf_quote out text)
 endfunction()
 
 # CMake übergibt alle Argumente als Text, auch "3" und "true".
-function(_elf_custom_value out key value)
+function(_buildseal_custom_value out key value)
     if("${value}" MATCHES "^string:")
         string(SUBSTRING "${value}" 7 -1 value)
-        _elf_quote(json "${value}")
+        _buildseal_quote(json "${value}")
     elseif("${value}" MATCHES "^json:" OR "${value}" MATCHES "^[ \t\r\n]*[\\[{]")
         string(REGEX REPLACE "^json:" "" json "${value}")
         # Die Hülle prüft zusätzlich, dass genau ein Wert übergeben wurde.
@@ -29,13 +29,13 @@ function(_elf_custom_value out key value)
            "${value}" MATCHES "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$")
         set(json "${value}")
     else()
-        _elf_quote(json "${value}")
+        _buildseal_quote(json "${value}")
     endif()
     set("${out}" "${json}" PARENT_SCOPE)
 endfunction()
 
 # Rückgabe sind die unveränderten JSON-Schlüssel des bisherigen Formats.
-function(_elf_select_fields out)
+function(_buildseal_select_fields out)
     set(mapping
         NAME            name
         VERSION         version
